@@ -1,38 +1,31 @@
-name: Import original upstreams
+name: Preserve upstream branches and tags
 on:
   push:
     branches: ['import/original-upstreams']
 permissions:
   contents: write
 jobs:
-  import:
+  mirror:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout destination
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
-      - name: Import unmodified Git trees and history
+      - name: Mirror upstream refs without modifying main
         shell: bash
         run: |
           set -euo pipefail
-          git config user.name "BridgeAuto Import"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          import_repo() {
-            local name="$1" url="$2" sha="$3"
-            git fetch --no-tags "$url" "$sha"
-            test "$(git rev-parse FETCH_HEAD)" = "$sha"
-            test ! -e "$name"
-            git merge -s ours --no-commit --allow-unrelated-histories "$sha"
-            git read-tree --prefix="$name/" -u "$sha"
-            git commit -m "Import original $name at $sha"
-            test "$(git rev-parse "HEAD:$name")" = "$(git rev-parse "$sha^{tree}")"
-            echo "$name: tree $(git rev-parse "HEAD:$name"), files $(git ls-tree -r "$sha" | wc -l)"
+          mirror() {
+            local key="$1" url="$2"
+            git fetch --no-tags "$url" "+refs/heads/*:refs/remotes/$key/*" "+refs/tags/*:refs/tags/upstream/$key/*"
+            git push origin "refs/remotes/$key/*:refs/heads/upstream/$key/*"
+            if [ -n "$(git for-each-ref --format='%(refname)' "refs/tags/upstream/$key/")" ]; then
+              git push origin "refs/tags/upstream/$key/*:refs/tags/upstream/$key/*"
+            fi
+            diff -u <(git ls-remote --heads "$url" | sed "s|refs/heads/|refs/heads/upstream/$key/|" | sort) <(git ls-remote --heads origin "refs/heads/upstream/$key/*" | sort)
+            diff -u <(git ls-remote --tags "$url" | sed "s|refs/tags/|refs/tags/upstream/$key/|" | sort) <(git ls-remote --tags origin "refs/tags/upstream/$key/*" | sort)
+            echo "Verified $key branches and tags"
           }
-          import_repo HeadSwap-Desktop https://github.com/SadykovIV/headswap_desk.git a421819dcbebd4992057820b1b8dc17f54d1ff8e
-          import_repo DriveDeck-Updates https://github.com/RotkivKiv/DriveDeck-Updates.git f2c219afb222374f35dfd31175c8950fe5be6a16
-          git push origin HEAD:refs/heads/main
-          git fetch origin main
-          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
-          echo "Verified destination: $(git rev-parse HEAD)"
+          mirror headswap https://github.com/SadykovIV/headswap_desk.git
+          mirror drivedeck https://github.com/RotkivKiv/DriveDeck-Updates.git
